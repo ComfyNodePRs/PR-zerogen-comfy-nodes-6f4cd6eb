@@ -302,7 +302,6 @@ class SaveToLibrary(io.ComfyNode):
             if wf and len(json.dumps(wf)) < 256 * 1024:
                 declaration["workflow"] = scrub(wf)
             kw = {"filename": filename, "project_id": project}
-            started = time.time()
             if folder is not None:
                 kw["folder_id"] = folder.id
             try:
@@ -314,8 +313,9 @@ class SaveToLibrary(io.ComfyNode):
                 notes.append(f"Declaration refused ({C.describe_error(x)}); saved without it")
                 up = await R.watched(client.uploads.upload(data, **kw))
             asset = await R.watched(client.assets.get(up.asset_id))
-            created = asset.created_at.timestamp() if hasattr(asset.created_at, "timestamp") else float(asset.created_at)
-            reused = asset.origin != "upload" or created < started - 5
+            # A new upload takes the name asked for (ZeroGen drops the extension); a reused asset keeps
+            # its own. Comparing timestamps instead broke on clock skew between here and the API.
+            reused = asset.origin != "upload" or asset.name not in (filename, filename.rsplit(".", 1)[0])
             filed = getattr(getattr(up, "folder", None), "filed", None)
             where = f"{folder_path}" if folder is not None and filed is not False else "the project, no folder"
             head = f"Saved to {where}: {asset.name}"

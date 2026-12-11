@@ -7,7 +7,7 @@ import { buildAnimateGraph, fitView, focusNode, EMPTY } from "./graph.mjs";
 const [tag = "stub", videoModel = "kling/o3-standard/image-to-video", onlyArg = ""] = process.argv.slice(2);
 const only = onlyArg.replace(/^only=/, "").split(",").filter(Boolean);
 const want = (s) => !only.length || only.includes(s);
-const PROMPT = "Slow push-in across the valley at dusk; mist drifts between the hills, the sun sinks";
+const PROMPT = process.env.ZG_PROMPT || "Slow push-in across the valley at dusk; mist drifts between the hills, the sun sinks";
 const SETTINGS = process.env.ZG_SETTINGS || "{}";
 const name = (n) => `${n}-${tag}`;
 // Test credentials can't create folders or labels, and the staging sandbox has neither, so the real

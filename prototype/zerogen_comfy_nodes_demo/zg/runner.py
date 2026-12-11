@@ -325,7 +325,18 @@ async def run_node(cls, capability: str, *, model_id, prompt, frame, frame_role,
             if spend.ENABLED:
                 spend.note(run)
         prog.status, prog.detail = "downloading", "outputs"
-        handles, previews, videos, images, notes = await fetch_outputs(client, run, capability)
+        try:
+            handles, previews, videos, images, notes = await fetch_outputs(client, run, capability)
+        except RuntimeError:
+            # A fully failed run: say why on the node, with what it cost, then fail the node.
+            prog.stop()
+            head, _ = billing_lines(run, False)
+            errs = [f"{o.error.code}: {o.error.message}" for o in run.outputs if getattr(o, "error", None)]
+            if not errs and getattr(run, "error", None):
+                errs = [f"{run.error.code}: {run.error.message}"]
+            prog.result({"headline": f"Failed in ZeroGen ({run.status}) · {head}", "lines": [*errs[:2], f"run {run.id}"]
+                         + ([spend.line()] if spend.line() else [])})
+            raise
         prog.stop()
         head, lines = billing_lines(run, reused)
         s = int(time.time() - prog.t0)

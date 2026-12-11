@@ -13,13 +13,21 @@ const FRAMES = `D:/comfy-test/walkthrough/scratch/frames-${tag}`;
 const OUT = path.join(MEDIA, `walkthrough-${tag}.mp4`);
 const FPS = 8;
 const WF_NAME = "Animate an approved plate";
-const PROMPT = "Slow push-in across the valley at dusk; mist drifts between the hills, the sun sinks";
+const PROMPT = process.env.ZG_PROMPT || "Slow push-in across the valley at dusk; mist drifts between the hills, the sun sinks";
 const REAL = tag === "real";
+const LIVE = tag === "live";
+const CAP = Number(process.env.ZG_CAP || 10);
+const EXTRA = { ...(process.env.ZG_DURATION ? { duration: Number(process.env.ZG_DURATION) } : {}),
+  ...(process.env.ZG_RESOLUTION ? { resolution: process.env.ZG_RESOLUTION } : {}) };
 // Test credentials can't create folders or labels and the staging sandbox has none, so the real
 // recording finds the plate by name and favorites the result instead of labeling it.
-const FIND = REAL ? { folder: "", label: "", name_contains: "SH010_plate" } : {};
-const ORG = REAL ? { add_label: "", favorite: "favorite" } : {};
-const CAPTIONS = REAL ? {
+const FIND = REAL ? { folder: "", label: "", name_contains: "SH010_plate" } : LIVE ? { folder: "{shot}/plates", label: "", name_contains: "" } : {};
+const ORG = REAL || LIVE ? { add_label: "", favorite: "favorite" } : {};
+const CAPTIONS = LIVE ? {
+  find: "<b>Find Assets</b> picks the newest plate in <b>{shot}/plates</b>; a core node resizes it; <b>ZeroGen Video</b> animates it. Live on staging: real models, real charges",
+  end: "<b>Save to Library</b> files the result at <b>{shot}/anim</b>; <b>Organize</b> favorites it for the team (this organization has no labels yet)",
+  done: "Done: the real result, the <b>held</b> then <b>charged</b> amount, and <b>Open in ZeroGen</b>",
+} : REAL ? {
   find: "<b>Find Assets</b> picks the newest SH010 plate in the Library; a core node resizes it; <b>ZeroGen Video</b> animates it. Test mode: the sandbox has no folders or labels, so it searches by name",
   end: "<b>Save to Library</b> uploads the result (test credentials can't create <b>SH010/anim</b>, so it lands unfiled); <b>Organize</b> favorites it for the team",
   done: "Done: the <b>preview</b> (test mode returns placeholder media), the cost (<b>Test: no charge</b>), and <b>Open in ZeroGen</b> (disabled: test runs have no page)",
@@ -34,7 +42,7 @@ const { browser, page } = await launch();
 
 // Save the workflow as a user workflow file, the way an artist would have it.
 await page.evaluate((e) => app.loadGraphData(e), EMPTY);
-await buildAnimateGraph(page, { videoModel: process.env.ZG_START_MODEL || "kling/o3-pro/image-to-video", prompt: PROMPT, settings: process.env.ZG_SETTINGS || "{}", cap: 10, find: FIND, organize: ORG });
+await buildAnimateGraph(page, { videoModel: process.env.ZG_START_MODEL || "kling/o3-pro/image-to-video", prompt: PROMPT, settings: process.env.ZG_SETTINGS || "{}", cap: CAP, ...EXTRA, find: FIND, organize: ORG });
 const wf = await page.evaluate(() => app.graph.serialize());
 await page.evaluate(async ({ wf, name }) => {
   await fetch(`/api/userdata/${encodeURIComponent(`workflows/${name}.json`)}?overwrite=true`, { method: "POST", body: JSON.stringify(wf) });
@@ -152,7 +160,7 @@ await move(cap.x, cap.y);
 const quoted = await page.evaluate(() => app.graph._nodes.find((x) => x.type === "ZeroGen_RunVideo").zgQuote?.quoted_micro_usd || 500000);
 await page.evaluate((v) => { const n = app.graph._nodes.find((x) => x.type === "ZeroGen_RunVideo"); const w = n.widgets.find((x) => x.name === "max_cost_usd"); w.value = v; n.setDirtyCanvas(true, true); }, Math.max(0.01, Math.floor(quoted / 1e6 * 50) / 100));
 await sleep(2600);
-await page.evaluate(() => { const n = app.graph._nodes.find((x) => x.type === "ZeroGen_RunVideo"); n.widgets.find((x) => x.name === "max_cost_usd").value = 10; n.setDirtyCanvas(true, true); });
+await page.evaluate((CAPV) => { const n = app.graph._nodes.find((x) => x.type === "ZeroGen_RunVideo"); n.widgets.find((x) => x.name === "max_cost_usd").value = CAPV; n.setDirtyCanvas(true, true); }, CAP);
 await sleep(1600);
 
 // 4. Run
@@ -181,6 +189,21 @@ await caption("");
 await sleep(800);
 const n = await rec.stop();
 const secs = (Date.now() - t0) / 1000;
+// Stills of the recording run's results, taken after the recording stops.
+if (process.env.ZG_STILLS) {
+  const { focusNode } = await import("./graph.mjs");
+  for (const [file, type] of [["03d-save-to-library", "ZeroGen_SaveToLibrary"], ["10-save-to-library-result", "ZeroGen_SaveToLibrary"], ["03e-organize", "ZeroGen_Organize"], ["07a-run-finished", "ZeroGen_RunVideo"]]) {
+    const id = await page.evaluate((t) => app.graph._nodes.find((x) => x.type === t).id, type);
+    await focusNode(page, id);
+    await page.screenshot({ path: path.join(MEDIA, `${file}-${tag}.png`) });
+  }
+  await view(0.86, 80, 118, 300);
+  await sleep(600);
+  await page.screenshot({ path: path.join(MEDIA, `07b-workflow-after-run-${tag}.png`) });
+  for (const t of ["ZeroGen_RunVideo", "ZeroGen_SaveToLibrary", "ZeroGen_Organize"]) {
+    console.log(t, await page.evaluate((t) => app.graph._nodes.find((x) => x.type === t).zgResultEl?.innerText, t));
+  }
+}
 await browser.close();
 console.log(`frames ${n} over ${secs.toFixed(1)} s`);
 // Frames were taken at about FPS; use the measured rate so the video keeps real time.
