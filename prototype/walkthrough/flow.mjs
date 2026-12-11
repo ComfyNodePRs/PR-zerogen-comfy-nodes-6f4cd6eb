@@ -12,8 +12,11 @@ const SETTINGS = process.env.ZG_SETTINGS || "{}";
 const name = (n) => `${n}-${tag}`;
 // Test credentials can't create folders or labels, and the staging sandbox has neither, so the real
 // run finds the plate by name and favorites instead of labeling (see the report).
-const FIND = tag === "real" ? { folder: "", label: "", name_contains: "SH010_plate" } : {};
-const ORG = tag === "real" ? { add_label: "", favorite: "favorite" } : {};
+const FIND = process.env.ZG_FIND_JSON ? JSON.parse(process.env.ZG_FIND_JSON) : tag === "real" ? { folder: "", label: "", name_contains: "SH010_plate" } : {};
+const ORG = process.env.ZG_ORG_JSON ? JSON.parse(process.env.ZG_ORG_JSON) : tag === "real" ? { add_label: "", favorite: "favorite" } : {};
+const CAP = Number(process.env.ZG_CAP || 10);
+const EXTRA = { cap: CAP, ...(process.env.ZG_DURATION ? { duration: Number(process.env.ZG_DURATION) } : {}),
+  ...(process.env.ZG_RESOLUTION ? { resolution: process.env.ZG_RESOLUTION } : {}) };
 
 const { browser, page } = await launch();
 
@@ -84,7 +87,7 @@ if (want("library")) {
 }
 
 // The workflow
-const ids = await buildAnimateGraph(page, { videoModel, prompt: PROMPT, settings: SETTINGS, cap: 10, find: FIND, organize: ORG });
+const ids = await buildAnimateGraph(page, { videoModel, prompt: PROMPT, settings: SETTINGS, ...EXTRA, find: FIND, organize: ORG });
 await fitView(page);
 await waitQuote(ids.video);
 await sleep(1500);
@@ -98,7 +101,7 @@ if (want("quote")) {
   await setW(ids.video, "max_cost_usd", below);
   await sleep(1200);
   await shot(page, name("04b-quote-over-cap"));
-  await setW(ids.video, "max_cost_usd", 10);
+  await setW(ids.video, "max_cost_usd", CAP);
   await fitView(page);
 }
 
@@ -117,7 +120,7 @@ if (want("picker")) {
 
 if (want("cancel")) {
   await fresh();
-  const cids = await buildAnimateGraph(page, { videoModel, prompt: PROMPT, settings: process.env.ZG_CANCEL_SETTINGS || SETTINGS, cap: 10, find: FIND, organize: ORG });
+  const cids = await buildAnimateGraph(page, { videoModel, prompt: PROMPT, settings: process.env.ZG_CANCEL_SETTINGS || SETTINGS, ...EXTRA, find: FIND, organize: ORG });
   await fitView(page);
   await waitQuote(cids.video);
   await page.evaluate(() => app.queuePrompt(0, 1));
@@ -136,7 +139,7 @@ if (want("cancel")) {
 if (want("run")) {
   if (want("cancel")) {
     await fresh();
-    Object.assign(ids, await buildAnimateGraph(page, { videoModel, prompt: PROMPT, settings: SETTINGS, cap: 10, find: FIND, organize: ORG }));
+    Object.assign(ids, await buildAnimateGraph(page, { videoModel, prompt: PROMPT, settings: SETTINGS, ...EXTRA, find: FIND, organize: ORG }));
     await waitQuote(ids.video);
   }
   await fitView(page);

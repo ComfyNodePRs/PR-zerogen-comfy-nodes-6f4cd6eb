@@ -20,7 +20,7 @@ from comfy_execution.utils import get_executing_context
 from server import PromptServer
 
 from . import stub
-from .config import BACKEND, BASE_URL, USER_AGENT, user_dir
+from .config import BACKEND, BASE_URL, SIGNIN_FILE, USER_AGENT, user_dir
 
 if BACKEND == "staging":
     import zerogen  # noqa: F401  (from ZEROGEN_DEMO_SITE)
@@ -69,7 +69,7 @@ def _key_path(user):
 
 
 def _signin_path(user):
-    return os.path.join(user_dir(user), "signin.json")
+    return os.path.join(user_dir(user), SIGNIN_FILE)
 
 
 def _prefs_path(user):
@@ -94,7 +94,8 @@ def save_prefs(user, **fields) -> dict:
 def credential_kind(user) -> str | None:
     """Which credential this user's requests would use, without reading any secret."""
     if BACKEND == "stub":
-        return "signin" if user in stub.WORLD.signins else None
+        s = stub.WORLD.signins.get(user)
+        return (s.get("kind") or "signin") if s is not None else None
     if os.environ.get("ZEROGEN_API_KEY"):
         return "env"
     if os.path.isfile(_key_path(user)):
@@ -197,6 +198,10 @@ _ROUTE_LOCK = threading.Lock()
 
 
 def route_client(user):
+    if credential_kind(user) is None:
+        # Signed out (or the stored sign-in is gone): never reuse a client built from it.
+        _drop_route_client(user)
+        raise NotSignedIn()
     with _ROUTE_LOCK:
         c = _ROUTE_CLIENTS.get(user)
         if c is None:

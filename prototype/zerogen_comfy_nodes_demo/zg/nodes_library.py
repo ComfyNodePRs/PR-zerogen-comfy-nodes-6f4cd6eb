@@ -47,6 +47,12 @@ async def _cached_file(client, asset) -> str:
     return path
 
 
+def _report(node_id, e: BaseException) -> None:
+    """Shows why a node failed on the node itself; ComfyUI only says "Job failed"."""
+    if isinstance(e, Exception):
+        R.Progress(node_id).result({"headline": "Failed: nothing was changed", "lines": [str(e) if isinstance(e, ValueError) else C.describe_error(e)]})
+
+
 def _labels(a) -> list[str]:
     return [l.name for l in (getattr(a, "labels", None) or [])]
 
@@ -376,6 +382,16 @@ class Organize(io.ComfyNode):
         client = e["client"]
         lines = []
         try:
+            return await cls._organize(client, ids, assets, add_label, favorite, also_file_into, lines)
+        except BaseException as x:
+            _report(cls.hidden.unique_id, x)
+            raise
+        finally:
+            await C.release(e)
+
+    @classmethod
+    async def _organize(cls, client, ids, assets, add_label, favorite, also_file_into, lines):
+        if True:
             if add_label.strip():
                 labels = await R.watched(C.collect(client.labels.list(limit=100)))
                 lab = next((l for l in labels if l.name.lower() == add_label.strip().lower()), None)
@@ -399,8 +415,6 @@ class Organize(io.ComfyNode):
             info = {"headline": f"{a.name}: " + (", ".join(_labels(a)) or "no labels") + ("  ★" if a.favorite else ""),
                     "lines": lines, "web_url": getattr(a, "web_url", None), "show_open": True}
             return io.NodeOutput(assets, ui={"zerogen": [info]})
-        finally:
-            await C.release(e)
 
 
 LIBRARY_NODES = [FindAssets, LoadAsset, SaveToLibrary, Organize]

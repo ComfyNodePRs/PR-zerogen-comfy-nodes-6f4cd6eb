@@ -18,7 +18,7 @@ from server import PromptServer
 from . import body as B
 from . import clients as C
 from . import stub
-from .config import BACKEND, BASE_URL, SCOPES, TEST_CLIENT_ID, log
+from .config import BACKEND, BASE_URL, CLIENT_ID, JOURNAL_BACKEND, PROFILE, SCOPES, log
 
 routes = PromptServer.instance.routes
 
@@ -56,7 +56,8 @@ def summarize_me(me, kind: str) -> dict:
 
 
 async def me_for(user: str, fresh: bool = False) -> dict:
-    base = {"backend": BACKEND, "api": BASE_URL if BACKEND == "staging" else "stub (in-process, no network)"}
+    base = {"backend": BACKEND, "profile": PROFILE if BACKEND == "staging" else None,
+            "api": BASE_URL if BACKEND == "staging" else "stub (in-process, no network)"}
     kind = C.credential_kind(user)
     if kind is None:
         return {**base, "signed_in": False}
@@ -90,7 +91,7 @@ async def _signin_start(request):
             device = stub.StubDeviceLogin(user)
         else:
             device = await loop.run_in_executor(None, lambda: zerogen.start_login(
-                base_url=BASE_URL, client_id=TEST_CLIENT_ID, scopes=list(SCOPES), token_store=C.token_store(user)))
+                base_url=BASE_URL, client_id=CLIENT_ID, scopes=list(SCOPES), token_store=C.token_store(user)))
     except Exception as e:  # noqa: BLE001
         log.warning("ZeroGen sign-in didn't start: %s", C.describe_error(e))
         code = getattr(e, "code", "login_failed")
@@ -249,7 +250,7 @@ async def _quote(request):
                        settings=q.get("settings", ""), inputs=inputs)
     except (ValueError, C.NotSignedIn) as e:
         return _err(400, "not_quotable", str(e))
-    h = B.request_hash(BACKEND, body, 0)
+    h = B.request_hash(JOURNAL_BACKEND, body, 0)
     hit = _QUOTES.get(h)
     if hit and time.time() - hit[0] < 300:
         return web.json_response({**hit[1], "cached": True})
@@ -282,6 +283,8 @@ async def _assets(request):
             kw["q"] = qs["q"].strip()
         if qs.get("type") in ("image", "video", "audio"):
             kw["type"] = qs["type"]
+        if qs.get("favorite") == "1":
+            kw["favorite"] = True
         items = await C.collect(client.assets.search(**kw), 30)
     except C.NotSignedIn as e:
         return _err(401, "not_signed_in", str(e))
@@ -300,7 +303,13 @@ async def _preview(request):
         client = C.route_client(user)
         if BACKEND == "stub":
             from PIL import Image
-            img = Image.open(_io.BytesIO(client._sync.assets.blob(aid))).convert("RGB")
+            blob = client._sync.assets.blob(aid)
+            if client._sync.assets.get(aid).type == "video":
+                import av
+                with av.open(_io.BytesIO(blob)) as cont:
+                    img = next(cont.decode(video=0)).to_image()
+            else:
+                img = Image.open(_io.BytesIO(blob)).convert("RGB")
             img.thumbnail((256, 256))
             buf = _io.BytesIO()
             img.save(buf, format="WEBP", quality=80)

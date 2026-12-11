@@ -16,7 +16,8 @@ from . import body as B
 from . import clients as C
 from . import journal
 from . import media
-from .config import BACKEND, usd
+from .config import BACKEND, BUDGET_USD, JOURNAL_BACKEND, MAX_QUOTE_USD, usd
+from . import spend
 
 ZEROGEN_ASSET = io.Custom("ZEROGEN_ASSET")
 SUBMIT = "submit and continue"
@@ -156,6 +157,8 @@ async def cancel_quietly(client, run_id: str, prog: Progress) -> str | None:
     try:
         run = await asyncio.wait_for(client.runs.cancel(run_id), timeout=15)
         journal.mark_run(run_id, run.status)
+        if spend.ENABLED:
+            spend.note(run)
         return run.status
     except BaseException as e:  # noqa: BLE001  report, don't mask the interrupt
         prog.say(f"ZeroGen: couldn't cancel {run_id}: {C.describe_error(e)}")
@@ -272,7 +275,7 @@ async def run_node(cls, capability: str, *, model_id, prompt, frame, frame_role,
         seed = variation if await takes_seed(client, model_id) else None
         body = B.build(capability, model_id, prompt, duration=duration, aspect_ratio=aspect_ratio,
                        resolution=resolution, settings=settings, inputs=inputs, seed=seed)
-        jkey = B.request_hash(BACKEND, body, variation)
+        jkey = B.request_hash(JOURNAL_BACKEND, body, variation)
         entry = journal.get(jkey)
         reused, quoted = False, None
         if entry and entry.get("status") in ("succeeded", "partial") and entry.get("run_id"):
@@ -283,20 +286,29 @@ async def run_node(cls, capability: str, *, model_id, prompt, frame, frame_role,
             prog.status, prog.detail = "resuming", f"{run_id} from the journal"
         else:
             idem = entry["idempotency_key"] if (entry and entry.get("status") == "creating" and not entry.get("run_id")) else str(uuid.uuid4())
-            journal.put(jkey, idempotency_key=idem, status="creating", run_id=None, model=model_id, backend=BACKEND)
-            prog.status, prog.detail = "creating", f"cap {usd(int(round(max_cost_usd * 1e6)))}"
+            journal.put(jkey, idempotency_key=idem, status="creating", run_id=None, model=model_id, backend=JOURNAL_BACKEND)
+            cap_micro = int(round(max_cost_usd * 1_000_000))
+            quoted_now = None
             try:
-                run = await create(client, {**body, "maxCostMicroUsd": int(round(max_cost_usd * 1_000_000))}, idem, prog)
+                if spend.ENABLED:
+                    # Quote before every live run, and admit it only within the walkthrough's budget.
+                    prog.status, prog.detail = "quoting", ""
+                    quoted_now = (await watched(client.runs.quote(body))).billing.quoted_micro_usd
+                    cap_micro = spend.admit(quoted_now, cap_micro)
+                prog.status, prog.detail = "creating", f"cap {usd(cap_micro)}"
+                run = await create(client, {**body, "maxCostMicroUsd": cap_micro}, idem, prog)
             except C.ERRORS + (ValueError,) as x:
                 journal.put(jkey, status="refused", error=C.describe_error(x))
                 prog.result({"headline": "Refused: nothing ran, nothing was charged", "lines": [str(x) if isinstance(x, ValueError) else C.describe_error(x)]})
                 raise
             run_id = run.id
-            quoted = getattr(run.billing, "quoted_micro_usd", None)
+            quoted = getattr(run.billing, "quoted_micro_usd", None) or quoted_now
             journal.put(jkey, run_id=run.id, status=run.status, quoted=quoted)
+            if spend.ENABLED:
+                spend.note(run, quoted=quoted_now, model=model_id)
         if mode == SUBMIT and not reused:
             wf = workflow_id(cls.hidden.extra_pnginfo)
-            journal.submit(workflow_id=wf, node_id=str(uid), run_id=run_id, capability=capability, backend=BACKEND,
+            journal.submit(workflow_id=wf, node_id=str(uid), run_id=run_id, capability=capability, backend=JOURNAL_BACKEND,
                            model=model_id, prompt=(prompt or "")[:120], status="submitted")
             prog.stop()
             prog.say(f"ZeroGen: submitted {run_id}; ComfyUI's queue moves on. Collect it with ZeroGen Collect on a later queue.")
@@ -310,12 +322,16 @@ async def run_node(cls, capability: str, *, model_id, prompt, frame, frame_role,
             run = await wait(client, run_id, prog, quoted, test)
             ended = True
             journal.mark_run(run.id, run.status)
+            if spend.ENABLED:
+                spend.note(run)
         prog.status, prog.detail = "downloading", "outputs"
         handles, previews, videos, images, notes = await fetch_outputs(client, run, capability)
         prog.stop()
         head, lines = billing_lines(run, reused)
         s = int(time.time() - prog.t0)
         lines = [f"{run.status} · {run_id} · {s // 60}:{s % 60:02d}", *lines, *notes]
+        if spend.line():
+            lines.append(spend.line())
         prog.say(f"ZeroGen: {run.status} · {head}")
         info = {"headline": head, "lines": lines, "web_url": getattr(run, "web_url", None), "show_open": True,
                 "inputs": input_refs, "run_id": run.id}

@@ -10,7 +10,7 @@ from . import body as B
 from . import clients as C
 from . import journal
 from . import runner as R
-from .config import BACKEND, DEFAULT_CAP_USD, usd
+from .config import BACKEND, DEFAULT_CAP_USD, JOURNAL_BACKEND, usd
 
 DEFAULT_IMAGE_MODEL = "bytedance/seedream-5-flash/generate"
 DEFAULT_VIDEO_MODEL = "bytedance/seedance-2.0-mini/image-to-video"
@@ -141,17 +141,17 @@ class Collect(io.ComfyNode):
     @classmethod
     def fingerprint_inputs(cls, from_workflow, pick):
         # Re-run on every queue while anything submitted is uncollected; stable once all are.
-        pending = journal.submitted(None, BACKEND)
+        pending = journal.submitted(None, JOURNAL_BACKEND)
         return float("nan") if pending else f"done:{from_workflow}:{pick}"
 
     @classmethod
     async def execute(cls, from_workflow, pick):
         uid = cls.hidden.unique_id
         wf = R.workflow_id(cls.hidden.extra_pnginfo) if from_workflow == "this workflow" else None
-        subs = sorted(journal.submitted(wf, BACKEND), key=lambda s: s["submitted"], reverse=True)
+        subs = sorted(journal.submitted(wf, JOURNAL_BACKEND), key=lambda s: s["submitted"], reverse=True)
         again = False
         if not subs:
-            subs, again = journal.last_collected(wf, BACKEND), True
+            subs, again = journal.last_collected(wf, JOURNAL_BACKEND), True
         if pick:
             subs = subs[pick - 1:pick]
         prog = R.Progress(uid)
@@ -166,6 +166,8 @@ class Collect(io.ComfyNode):
             runs = [await R.watched(client.runs.get(s["run_id"])) for s in subs]
             for r in runs:
                 journal.mark_run(r.id, r.status)
+                if R.spend.ENABLED:
+                    R.spend.note(r)
             pending = [r for r in runs if r.status in ("queued", "running")]
             ready = [r for r in runs if r.status not in ("queued", "running")]
             if pending:

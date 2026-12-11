@@ -487,7 +487,7 @@ class StubSyncClient:
         self.uploads, self.folders, self.labels = _Uploads(), _Folders(), _Labels()
 
     def me(self):
-        return _me()
+        return _me(self.user)
 
     def close(self):
         pass
@@ -501,20 +501,21 @@ class StubAsyncClient:
         self.uploads, self.folders, self.labels = _Async(s.uploads), _Async(s.folders), _Async(s.labels)
 
     async def me(self):
-        return _me()
+        return _me(self._sync.user)
 
     async def aclose(self):
         pass
 
 
-def _me():
+def _me(user="default"):
     test = STUB_MODE == "test"
     org = WORLD.org
-    return NS(api_key=None,
-              app=NS(client_id="client_stub", name="ZeroGen for ComfyUI" + (" (test)" if test else ""),
-                     mode="test" if test else "live",
-                     scopes=["models:read", "runs:read", "runs:create", "runs:cancel", "uploads:create",
-                             "library:read", "library:organize", "account:read"]),
+    scopes = ["models:read", "runs:read", "runs:create", "runs:cancel", "uploads:create",
+              "library:read", "library:organize", "account:read"]
+    by_key = (WORLD.signins.get(user) or {}).get("kind") == "api_key"
+    return NS(api_key=NS(id="key_stub", name="ComfyUI on the studio box (stub)", mode="test" if test else "live", scopes=scopes) if by_key else None,
+              app=None if by_key else NS(client_id="client_stub", name="ZeroGen for ComfyUI" + (" (test)" if test else ""),
+                                         mode="test" if test else "live", scopes=scopes),
               organization=org, organizations=[org, NS(id="org_stub_other", name="Northwind Commercials (stub)")],
               user=NS(id="usr_stub"), sandbox=NS(project_id=WORLD.project.id) if test else None)
 

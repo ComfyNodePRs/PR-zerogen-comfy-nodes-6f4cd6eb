@@ -76,7 +76,11 @@ const CSS = `
 .zg-tag{font-size:11px;color:#e0a526}
 .zg-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;max-height:56vh;overflow:auto}
 .zg-tile{background:#26262b;border:1px solid #34343a;border-radius:8px;overflow:hidden;cursor:pointer}
-.zg-tile:hover{border-color:#7c5cff}
+.zg-tile:hover,.zg-tile.sel{border-color:#7c5cff}
+.zg-tile.sel{box-shadow:0 0 0 2px #7c5cff inset}
+.zg-thumb{position:relative;padding:0!important}
+.zg-type{position:absolute;right:6px;top:6px;background:rgba(0,0,0,.65);color:#ddd;border-radius:4px;padding:1px 6px;font-size:10.5px}
+.zg-noprev{width:100%;aspect-ratio:16/9;display:flex!important;align-items:center;justify-content:center;background:#111;color:#666;font-size:12px}
 .zg-tile img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#111}
 .zg-tile div{padding:6px 8px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .zg-line{font:12px/1.35 Inter,system-ui,sans-serif;color:#cfcfd6;padding:4px 8px;border-radius:6px;background:#1b1b1f;border:1px solid #2f2f36;display:flex;gap:8px;align-items:center;justify-content:space-between;box-sizing:border-box;width:100%;overflow:hidden}
@@ -91,14 +95,18 @@ const CSS = `
 // ------------------------------------------------------------------ dialogs
 function modal(title, { wide = false } = {}) {
   const body = h("div", { class: "zg-body" });
-  const close = () => overlay.remove();
-  const overlay = h("div", { class: "zg-overlay", onmousedown: (e) => e.target === overlay && close() },
-    h("div", { class: `zg-dialog${wide ? " wide" : ""}`, role: "dialog", "aria-label": title },
+  const dlg = { body };
+  const onKey = (e) => { if (e.key === "Escape" && e.target?.tagName !== "SELECT") { e.stopPropagation(); e.preventDefault(); dlg.close(); } };
+  const overlay = h("div", { class: "zg-overlay", onmousedown: (e) => e.target === overlay && dlg.close() },
+    h("div", { class: `zg-dialog${wide ? " wide" : ""}`, role: "dialog", "aria-modal": "true", "aria-label": title },
       h("div", { class: "zg-head" }, h("span", { class: "zg-mark" }), h("h2", {}, title),
-        h("button", { class: "zg-x", "aria-label": "Close", onclick: close }, "×")),
+        h("button", { class: "zg-x", "aria-label": "Close", onclick: () => dlg.close() }, "×")),
       body));
+  dlg.overlay = overlay;
+  dlg.close = () => { overlay.remove(); document.removeEventListener("keydown", onKey, true); };
+  document.addEventListener("keydown", onKey, true);
   document.body.append(overlay);
-  return { body, close, overlay };
+  return dlg;
 }
 
 let accountDialog = null;
@@ -109,7 +117,6 @@ async function openAccount() {
   const origClose = dlg.close;
   let poll = null;
   dlg.close = () => { clearInterval(poll); accountDialog = null; origClose(); };
-  dlg.overlay.querySelector(".zg-x").onclick = dlg.close;
   const render = (...nodes) => { dlg.body.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false)); };
   render(h("div", { class: "zg-row" }, h("span", { class: "zg-spin" }), "Checking your ZeroGen account…"));
   const me = await refreshMe(true);
@@ -191,49 +198,76 @@ async function openAccount() {
 async function openModelPicker(node, capability) {
   const dlg = modal(`Pick a ZeroGen ${capability} model`, { wide: true });
   const widget = node.widgets.find((w) => w.name === "model_id");
-  const search = h("input", { class: "zg-input", placeholder: "Search models by name, maker or operation", autofocus: true });
+  const search = h("input", { class: "zg-input", placeholder: "Search models by name, maker or operation", "aria-label": "Search models" });
+  const op = h("select", { class: "zg-input", style: "flex:none;width:230px", "aria-label": "Operation" }, h("option", { value: "" }, "All operations"));
   const list = h("div", { class: "zg-list" }, h("div", { class: "zg-row zg-muted" }, h("span", { class: "zg-spin" }), "Reading the catalog…"));
   const note = h("div", { class: "zg-muted" });
-  dlg.body.append(h("div", { class: "zg-row" }, search), list, note);
+  dlg.body.append(h("div", { class: "zg-row" }, search, op), list, note);
+  search.focus();
   let models = [];
   try {
     const r = await getJSON(`/zerogen/models?capability=${capability}`);
     models = r.models;
-    note.textContent = `${models.length} ${capability} models this organization can run · read with models.list(limit=50), cached for 10 minutes`;
-  } catch (e) { list.replaceChildren(h("div", { style: "color:#ffb3b6" }, e.message)); return; }
+  } catch (e) { list.replaceChildren(h("div", { class: "zg-card", style: "color:#ffb3b6" }, e.message)); note.textContent = "The picker reads the catalog through the pack's route, with this ComfyUI user's credential."; return; }
+  const counts = {};
+  for (const m of models) counts[m.operation] = (counts[m.operation] || 0) + 1;
+  for (const o of Object.keys(counts).sort()) op.append(h("option", { value: o }, `${o} (${counts[o]})`));
   const draw = () => {
     const q = search.value.trim().toLowerCase();
-    const rows = models.filter((m) => !q || `${m.id} ${m.name} ${m.operation}`.toLowerCase().includes(q));
-    list.replaceChildren(...rows.map((m) => h("div", { class: `zg-item${m.id === widget.value ? " sel" : ""}`, onclick: () => {
+    const rows = models.filter((m) => (!op.value || m.operation === op.value) && (!q || `${m.id} ${m.name} ${m.operation}`.toLowerCase().includes(q)));
+    list.replaceChildren(...rows.map((m) => h("div", { class: `zg-item${m.id === widget.value ? " sel" : ""}`, title: m.id, onclick: () => {
       widget.value = m.id; widget.callback?.(m.id); node.zgModelName = m.name; node.setDirtyCanvas(true, true); dlg.close(); scheduleQuote(node);
     } }, h("b", {}, m.name), h("span", { class: "zg-tag" }, m.status === "deprecated" ? `deprecated · sunset ${String(m.sunset_at).slice(0, 10)}` : ""),
       h("code", {}, m.id), h("span", { class: "zg-muted" }, m.operation))));
     if (!rows.length) list.replaceChildren(h("div", { class: "zg-muted" }, "No model matches."));
+    note.textContent = `${rows.length} of ${models.length} ${capability} models this organization can run · models.list(limit=50), cached for 10 minutes`;
   };
   search.addEventListener("input", draw);
+  op.addEventListener("change", draw);
   draw();
-  search.focus();
 }
 
 async function openAssetPicker(node) {
   const dlg = modal("Pick a Library asset", { wide: true });
   const widget = node.widgets.find((w) => w.name === "asset_id");
-  const search = h("input", { class: "zg-input", placeholder: "Search asset names (two characters or more)" });
+  const search = h("input", { class: "zg-input", placeholder: "Search asset names (two characters or more)", "aria-label": "Search assets" });
+  const type = h("select", { class: "zg-input", style: "flex:none;width:140px", "aria-label": "Type" },
+    h("option", { value: "" }, "Any type"), h("option", { value: "image" }, "Images"), h("option", { value: "video" }, "Videos"), h("option", { value: "audio" }, "Audio"));
+  const fav = h("input", { type: "checkbox", "aria-label": "Favorites only" });
   const grid = h("div", { class: "zg-grid" });
-  dlg.body.append(h("div", { class: "zg-row" }, search), grid);
-  let timer = null;
+  const note = h("div", { class: "zg-muted" });
+  dlg.body.append(h("div", { class: "zg-row" }, search, type, h("label", { class: "zg-row zg-muted", style: "gap:6px;cursor:pointer" }, fav, "★ Favorites only")), grid, note);
+  search.focus();
+  let timer = null, seq = 0;
   const load = async () => {
-    grid.replaceChildren(h("div", { class: "zg-row zg-muted" }, h("span", { class: "zg-spin" }), "Searching…"));
+    const mine = ++seq;
+    grid.replaceChildren(h("div", { class: "zg-row zg-muted" }, h("span", { class: "zg-spin" }), "Searching the Library…"));
     try {
-      const r = await getJSON(`/zerogen/assets?q=${encodeURIComponent(search.value)}`);
-      grid.replaceChildren(...r.assets.map((a) => h("div", { class: "zg-tile", title: a.id, onclick: () => {
-        widget.value = a.id; widget.callback?.(a.id); node.zgAssetName = a.name; node.setDirtyCanvas(true, true); dlg.close();
-      } }, a.type === "image" ? h("img", { src: api.apiURL(`/zerogen/preview/${a.id}`), loading: "lazy" }) : h("img", {}),
-        h("div", {}, a.favorite ? "★ " : "", a.name), h("div", { class: "zg-muted" }, a.labels.join(", ") || a.type))));
+      const qs = new URLSearchParams({ q: search.value, type: type.value, favorite: fav.checked ? "1" : "" });
+      const r = await getJSON(`/zerogen/assets?${qs}`);
+      if (mine !== seq) return;
+      grid.replaceChildren(...r.assets.map((a) => {
+        const img = h("img", { src: api.apiURL(`/zerogen/preview/${a.id}`), loading: "lazy", alt: "" });
+        img.onerror = () => img.replaceWith(h("div", { class: "zg-noprev" }, a.type));
+        const dims = a.width ? `${a.width}×${a.height}` : a.type;
+        return h("div", { class: `zg-tile${a.id === widget.value ? " sel" : ""}`, title: a.id, onclick: () => pick(a) },
+          h("div", { class: "zg-thumb" }, img, h("span", { class: "zg-type" }, a.type)),
+          h("div", {}, a.favorite ? "★ " : "", a.name), h("div", { class: "zg-muted" }, a.labels.join(", ") || dims));
+      }));
       if (!r.assets.length) grid.replaceChildren(h("div", { class: "zg-muted" }, "Nothing found."));
-    } catch (e) { grid.replaceChildren(h("div", { style: "color:#ffb3b6" }, e.message)); }
+      note.textContent = `${r.assets.length} asset${r.assets.length === 1 ? "" : "s"}, newest first · assets.search` + (ZG.me?.mode === "test" ? " · test mode: your API sandbox only" : "");
+    } catch (e) { grid.replaceChildren(h("div", { class: "zg-card", style: "color:#ffb3b6" }, e.message)); note.textContent = ""; }
+  };
+  const pick = (a) => {
+    widget.value = a.id; widget.callback?.(a.id);
+    renderResult(node, { headline: `Picked: ${a.name}`, thumb: api.apiURL(`/zerogen/preview/${a.id}`),
+      lines: [[a.type, a.width ? `${a.width}×${a.height}` : null, a.labels.join(", ") || null, a.favorite ? "★ favorite" : null].filter(Boolean).join(" · "),
+        "Loads when the graph runs; ZeroGen checks access again then."] });
+    dlg.close();
   };
   search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 350); });
+  type.addEventListener("change", load);
+  fav.addEventListener("change", load);
   load();
 }
 
@@ -261,6 +295,8 @@ function quoteRequest(node) {
 }
 function scheduleQuote(node) {
   clearTimeout(node.zgQuoteTimer);
+  // Don't leave the previous request's price showing while the debounce runs.
+  if (node.zgQuoteEl && ZG.me?.signed_in) setQuote(node, { text: "Quoting…", over: false, pending: true });
   node.zgQuoteTimer = setTimeout(() => runQuote(node), QUOTE_DEBOUNCE_MS);
 }
 async function runQuote(node) {
@@ -317,11 +353,14 @@ function renderResult(node, info) {
     : info.show_open ? h("button", { class: "zg-linkbtn", disabled: true, title: "Test runs and sandbox assets have no page in ZeroGen (webUrl is null for test credentials)" }, "Open in ZeroGen ↗") : null;
   rows.push(h("div", { class: "zg-r1" }, h("span", { class: "zg-q" }, info.headline || ""), link));
   for (const line of info.lines || []) rows.push(h("div", { class: "zg-muted", style: "font-size:11.5px;white-space:normal;line-height:1.3" }, line));
-  el.replaceChildren(...rows);
+  if (info.thumb) {
+    const img = h("img", { src: info.thumb, alt: "", style: "width:96px;height:54px;object-fit:cover;border-radius:4px;flex:none;background:#111" });
+    el.replaceChildren(h("div", { style: "display:flex;gap:8px;align-items:center" }, img, h("div", { style: "display:flex;flex-direction:column;gap:3px;min-width:0;flex:1" }, ...rows)));
+  } else el.replaceChildren(...rows);
   const width = node.size[0];
   const chars = Math.max(20, Math.floor((width - 30) / 6.2));
   const wrapped = (info.lines || []).reduce((n, l) => n + Math.ceil(String(l).length / chars), 0);
-  node.zgResultHeight = 36 + 15 * wrapped;
+  node.zgResultHeight = Math.max(info.thumb ? 66 : 0, 36 + 15 * wrapped);
   requestAnimationFrame(() => { node.setSize([node.size[0], node.computeSize()[1]]); node.setDirtyCanvas(true, true); });
 }
 

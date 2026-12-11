@@ -79,3 +79,35 @@ export function recorder(page, dir, fps = 8) {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A visible cursor (headless Chromium draws none) and an optional caption bar.
+export async function addCursor(page) {
+  await page.addStyleTag({ content: `
+#zg-cursor{position:fixed;left:0;top:0;width:22px;height:22px;z-index:100000;pointer-events:none;transform:translate(-100px,-100px)}
+#zg-cursor svg{filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+#zg-caption{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:99999;background:rgba(18,18,22,.92);color:#f2f2f5;border:1px solid #4b4380;border-radius:12px;padding:12px 20px;font:500 18px/1.35 Inter,system-ui,sans-serif;max-width:1100px;text-align:center;pointer-events:none;transition:opacity .3s}
+#zg-caption b{color:#b9a8ff}` });
+  await page.evaluate(() => {
+    if (document.getElementById("zg-cursor")) return;
+    const c = document.createElement("div");
+    c.id = "zg-cursor";
+    c.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2 L3 18 L7.5 14 L10.5 20.5 L13 19.3 L10.2 13 L16.5 13 Z" fill="#fff" stroke="#111" stroke-width="1.3"/></svg>';
+    document.body.append(c);
+    document.addEventListener("mousemove", (e) => { c.style.transform = `translate(${e.clientX - 3}px,${e.clientY - 2}px)`; }, true);
+    const cap = document.createElement("div");
+    cap.id = "zg-caption";
+    cap.style.opacity = "0";
+    document.body.append(cap);
+  });
+}
+
+export const caption = (page, html) => page.evaluate((html) => { const c = document.getElementById("zg-caption"); if (!c) return; c.innerHTML = html; c.style.opacity = html ? "1" : "0"; }, html);
+
+export async function encode(frames, out, n, secs) {
+  const { execFileSync } = await import("node:child_process");
+  const FFMPEG = "D:/zerogen-platform/.claude/worktrees/public-api-design-32dfac/apps/web/node_modules/ffmpeg-static/ffmpeg.exe";
+  const rate = (n / secs).toFixed(3);
+  execFileSync(FFMPEG, ["-y", "-loglevel", "error", "-framerate", rate, "-i", path.join(frames, "f%05d.jpg"),
+    "-vf", "scale=1600:1000:flags=lanczos,fps=24", "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]);
+  return fs.statSync(out).size;
+}

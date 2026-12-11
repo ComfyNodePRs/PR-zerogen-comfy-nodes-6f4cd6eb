@@ -23,8 +23,21 @@ if BACKEND == "staging" and "staging" not in BASE_URL:
     # The demo never calls production: test mode on staging only.
     raise RuntimeError(f"the demo only calls ZeroGen's staging API, not {BASE_URL}")
 
-# The ComfyUI test app ("ZeroGen for ComfyUI", test mode) on staging.
-TEST_CLIENT_ID = os.environ.get("ZEROGEN_DEMO_CLIENT_ID", "client_01M9H2R9HZ60V78HNRXRCVZJVW")
+# Which of the ComfyUI apps on staging to sign in with: "test" (placeholder media, nothing charged)
+# or "live" (real models, charged). Each keeps its own sign-in file and journal entries.
+PROFILE = os.environ.get("ZEROGEN_DEMO_PROFILE", "test").strip().lower()
+if PROFILE not in ("test", "live"):
+    raise RuntimeError(f"ZEROGEN_DEMO_PROFILE must be test or live, not {PROFILE!r}")
+_CLIENT_IDS = {"test": "client_01M9H2R9HZ60V78HNRXRCVZJVW", "live": "client_01M9H2R9E1VSVGSDGTRBBBWPHW"}
+CLIENT_ID = os.environ.get("ZEROGEN_DEMO_CLIENT_ID", _CLIENT_IDS[PROFILE])
+SIGNIN_FILE = "signin.json" if PROFILE == "test" else "signin-live.json"
+# The journal key's backend part, so a live request never reuses a test run (or the reverse).
+JOURNAL_BACKEND = "stub" if BACKEND == "stub" else f"staging-{PROFILE}"
+
+# The walkthrough's spending guard for live runs: a total budget across every run, and a ceiling on
+# any one quote. 0 turns a limit off. This stands in for the design's soft session budget.
+BUDGET_USD = float(os.environ.get("ZEROGEN_DEMO_BUDGET_USD", "0") or 0)
+MAX_QUOTE_USD = float(os.environ.get("ZEROGEN_DEMO_MAX_QUOTE_USD", "0") or 0)
 
 # The scopes the design's settings dialog recommends (design.md section 6), nothing destructive.
 SCOPES = (
