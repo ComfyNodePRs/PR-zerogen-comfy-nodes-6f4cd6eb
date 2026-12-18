@@ -1,6 +1,6 @@
 """Asset previews for the asset picker, served through the pack.
 
-The API gives an asset's previews as signed storage URLs that expire after about five minutes.
+The API gives an asset's previews as signed storage URLs that expire at their `expiresAt`.
 The browser never gets them: ComfyUI's CSP under `--offline` or `--disable-api-nodes` blocks
 other hosts, and a signed URL in the page could end up in a log or a saved workflow. The picker
 gets `/zerogen/preview/<token>` instead. The token is random and maps, on this server only, to the

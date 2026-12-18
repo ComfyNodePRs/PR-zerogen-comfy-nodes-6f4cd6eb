@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from zerogen import AsyncZeroGen
-    from zerogen.resources.uploads import ReadyUpload
+    from zerogen.resources.uploads import CompletedUpload
     from zerogen.types import DeclareUploadRequest
 
     from .destinations import Destinations
@@ -210,7 +210,7 @@ class Uploads:
         media: Media,
         folder_id: str | None,
         declaration: DeclareUploadRequest | None = None,
-    ) -> ReadyUpload:
+    ) -> CompletedUpload:
         """Uploads `media` into the project and `folder_id`, or finds the identical file already
         in the project. `declaration` records what it was made from and with."""
         project_id = await self._destinations.project(self._project_id)
