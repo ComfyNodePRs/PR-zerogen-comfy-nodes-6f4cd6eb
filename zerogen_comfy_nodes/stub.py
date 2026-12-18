@@ -1227,7 +1227,7 @@ class _Upload:
             "id": self.id,
             "projectId": self.project_id,
             "runId": self.run_id,
-            "status": "ready" if ready else "upload_required",
+            "status": "completed" if ready else "upload_required",
             "inputAssetId": self.asset_id,
             "upload": None
             if ready
